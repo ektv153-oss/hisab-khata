@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.HisabKhata" parent="Theme.AppCompat.Light.NoActionBar">
+        <item name="android:windowBackground">#166534</item>
+        <item name="android:statusBarColor">#166534</item>
+        <item name="android:navigationBarColor">#ffffff</item>
+    </style>
+</resources>
