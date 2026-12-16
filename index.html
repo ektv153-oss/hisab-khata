@@ -95,6 +95,19 @@ input[type=text],input[type=number],input[type=date]{width:100%;border:1px solid
 .btn-save{flex:1;border:none;background:var(--accent);color:var(--on-accent);border-radius:14px;padding:14px;font-family:inherit;font-size:16px;font-weight:700;cursor:pointer}
 .btn-del{border:none;background:var(--expense-soft);color:var(--expense);border-radius:14px;padding:14px 18px;font-family:inherit;font-size:15px;font-weight:700;cursor:pointer}
 .btn-cancel{width:100%;border:none;background:none;color:var(--dim);font-family:inherit;font-size:15px;padding:12px;cursor:pointer}
+.mini-card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:14px;margin-bottom:12px}
+.mini-top{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.mini-top b{font-size:15px}.mini-sub{font-size:13px;color:var(--dim);margin-top:3px}
+.small-btn{border:none;background:var(--surface2);color:var(--accent);border-radius:10px;padding:8px 12px;font-family:inherit;font-weight:700;cursor:pointer;flex:none}
+.today-row{display:flex;gap:10px;margin-top:10px}.today-cell{flex:1;background:var(--surface2);border-radius:12px;padding:10px}
+.today-cell small{display:block;color:var(--dim);font-size:12px}.today-cell b{font-size:16px}
+.budget-track{height:11px;background:var(--surface2);border-radius:99px;overflow:hidden;margin-top:10px}
+.budget-fill{height:100%;background:var(--accent);border-radius:99px}.budget-fill.over{background:var(--expense)}
+.debt-actions{display:flex;gap:7px}.debt-actions button{border:none;border-radius:9px;padding:7px 10px;font-family:inherit;font-weight:700;cursor:pointer}
+.btn-settle{background:var(--income-soft);color:var(--accent)}.btn-del2{background:var(--expense-soft);color:var(--expense)}
+.settled{opacity:.55}.settled .etitle{text-decoration:line-through}
+select{width:100%;border:1px solid var(--border);background:var(--bg);color:var(--text);border-radius:12px;padding:12px 14px;font-family:inherit;font-size:16px}
+.wide-btn{width:100%;border:none;border-radius:14px;padding:13px;font-family:inherit;font-size:15px;font-weight:700;cursor:pointer;margin-top:10px;background:var(--income-soft);color:var(--accent)}
 .toast{position:fixed;left:50%;bottom:96px;transform:translateX(-50%) translateY(20px);background:#14532d;color:#fff;padding:10px 20px;border-radius:999px;font-size:14px;opacity:0;pointer-events:none;transition:.25s;z-index:40;white-space:nowrap}
 .toast.show{opacity:1;transform:translateX(-50%)}
 </style>
@@ -115,6 +128,7 @@ input[type=text],input[type=number],input[type=date]{width:100%;border:1px solid
 <nav><div class="inner">
   <button data-tab="home" class="active"><span class="nic">⌂</span>হোম</button>
   <button data-tab="list"><span class="nic">☰</span>তালিকা</button>
+  <button data-tab="debt"><span class="nic">⇄</span>ধার-দেনা</button>
   <button data-tab="stats"><span class="nic">▥</span>হিসাব</button>
 </div></nav>
 
@@ -141,6 +155,7 @@ input[type=text],input[type=number],input[type=date]{width:100%;border:1px solid
     <button class="btn-cancel" id="btnCancel" type="button">বাতিল</button>
   </div>
 </div>
+<div class="overlay" id="overlay2" style="z-index:50"><div class="sheet" id="modalSheet"></div></div>
 <div class="toast" id="toast"></div>
 <script>
 "use strict";
@@ -148,7 +163,7 @@ input[type=text],input[type=number],input[type=date]{width:100%;border:1px solid
    (localStorage), so the same phone shows the same হিসাব in the
    website and in the Android app. */
 const STORE_KEY = "hisabKhataEntriesV1";
-const CATEGORIES = [
+const BASE_CATEGORIES = [
   {key:"khabar",  label:"খাবার",        icon:"🍽", fg:"#b45309", bg:"#fdf0dd", kinds:["expense"]},
   {key:"jatayat", label:"যাতায়াত",     icon:"🚌", fg:"#2563eb", bg:"#e3ecfd", kinds:["expense"]},
   {key:"bazar",   label:"বাজার",        icon:"🧺", fg:"#15803d", bg:"#e2f4e4", kinds:["expense"]},
@@ -160,7 +175,11 @@ const CATEGORIES = [
   {key:"bebsha",  label:"ব্যবসা",       icon:"🏪", fg:"#a16207", bg:"#faf0d7", kinds:["income"]},
   {key:"onnanno", label:"অন্যান্য",     icon:"…",  fg:"#5f7263", bg:"#e8eee8", kinds:["income","expense"]}
 ];
-const catOf = k => CATEGORIES.find(c => c.key === k) || CATEGORIES[CATEGORIES.length-1];
+let customCats = [];
+try { customCats = JSON.parse(localStorage.getItem("hisabKhataCatsV1") || "[]"); } catch(e){ customCats = []; }
+if (!Array.isArray(customCats)) customCats = [];
+const allCategories = () => BASE_CATEGORIES.concat(customCats);
+const catOf = k => allCategories().find(c => c.key === k) || BASE_CATEGORIES[BASE_CATEGORIES.length-1];
 const BN = ["০","১","২","৩","৪","৫","৬","৭","৮","৯"];
 const toBn = v => String(v).replace(/[0-9]/g, d => BN[+d]);
 const toEn = v => String(v).replace(/[০-৯]/g, d => BN.indexOf(d));
@@ -190,6 +209,14 @@ let entries = [];
 try { entries = JSON.parse(localStorage.getItem(STORE_KEY) || "[]"); } catch(e){ entries = []; }
 if (!Array.isArray(entries)) entries = [];
 function persist(){ try { localStorage.setItem(STORE_KEY, JSON.stringify(entries)); } catch(e){} }
+let budgets = {}, debts = [];
+try { budgets = JSON.parse(localStorage.getItem("hisabKhataBudgetsV1") || "{}"); } catch(e){ budgets = {}; }
+try { debts = JSON.parse(localStorage.getItem("hisabKhataDebtsV1") || "[]"); } catch(e){ debts = []; }
+if (!budgets || typeof budgets !== "object") budgets = {};
+if (!Array.isArray(debts)) debts = [];
+const saveBudgets = () => { try{localStorage.setItem("hisabKhataBudgetsV1", JSON.stringify(budgets));}catch(e){} };
+const saveDebts = () => { try{localStorage.setItem("hisabKhataDebtsV1", JSON.stringify(debts));}catch(e){} };
+const saveCats = () => { try{localStorage.setItem("hisabKhataCatsV1", JSON.stringify(customCats));}catch(e){} };
 
 let tab = "home";
 let month = todayISO().slice(0,7);
@@ -207,7 +234,7 @@ function entryHTML(e){
   const c = catOf(e.category);
   return `<div class="entry" data-id="${e.id}">
     <div class="eicon" style="background:${c.bg};color:${c.fg}">${c.icon}</div>
-    <div class="emain"><div class="etitle">${esc(e.note || c.label)}</div>
+    <div class="emain"><div class="etitle">${e.note ? "📝 " + esc(e.note) : c.label}</div>
     <div class="esub">${c.label} · ${dateLabel(e.date)}</div></div>
     <div class="eamount ${e.kind}">${e.kind === "income" ? "+" : "−"}${fmt(e.amount)}</div></div>`;
 }
@@ -218,6 +245,10 @@ function bindEntries(root){
 
 function renderHome(){
   const list = monthEntries(), t = totals(list);
+  const today = todayISO(), tt = totals(entries.filter(e => e.date === today));
+  const budget = budgets[month] || 0;
+  const budgetPct = budget ? Math.min(100, Math.round(t.expense / budget * 100)) : 0;
+  const budgetLeft = budget - t.expense;
   view.innerHTML = `
     <section class="balance">
       <div class="blabel">এই মাসের ব্যালেন্স</div>
@@ -227,6 +258,21 @@ function renderHome(){
         <div class="bcell"><small>↗ মোট খরচ</small><b>${fmt(t.expense)}</b></div>
       </div>
     </section>
+    <section class="mini-card">
+      <div class="mini-top"><b>📅 আজকের হিসাব</b><span class="mini-sub">${dateLabel(today)}</span></div>
+      <div class="today-row">
+        <div class="today-cell"><small>আজ আয়</small><b style="color:var(--accent)">${fmt(tt.income)}</b></div>
+        <div class="today-cell"><small>আজ খরচ</small><b style="color:var(--expense)">${fmt(tt.expense)}</b></div>
+        <div class="today-cell"><small>ব্যালেন্স</small><b>${tt.balance < 0 ? "−" : ""}${fmt(tt.balance)}</b></div>
+      </div>
+    </section>
+    <section class="mini-card">
+      <div class="mini-top"><b>🎯 মাসের বাজেট</b><button class="small-btn" id="setBudget">${budget ? "বদলান" : "বাজেট দিন"}</button></div>
+      ${budget ? `<div class="mini-sub">বাজেট ${fmt(budget)} · খরচ ${fmt(t.expense)} (${toBn(budgetPct)}%)</div>
+      <div class="budget-track"><div class="budget-fill ${budgetLeft < 0 ? "over" : ""}" style="width:${budgetPct}%"></div></div>
+      <div class="mini-sub" style="font-weight:700;color:${budgetLeft < 0 ? "var(--expense)" : "var(--accent)"}">${budgetLeft >= 0 ? "আরো " + fmt(budgetLeft) + " খরচ করা যাবে" : "বাজেটের চেয়ে " + fmt(budgetLeft) + " বেশি খরচ হয়েছে"}</div>`
+      : `<div class="mini-sub">এই মাসে সর্বোচ্চ কত খরচ করতে চান, সীমা ঠিক করে রাখুন।</div>`}
+    </section>
     <div class="addrow">
       <button class="btn-income" id="addIncome">↙ আয় যোগ করুন</button>
       <button class="btn-expense" id="addExpense">↗ খরচ যোগ করুন</button>
@@ -234,20 +280,21 @@ function renderHome(){
     <h2>সাম্প্রতিক হিসাব</h2>
     ${list.length ? `<div class="card">${list.slice(0,8).map(entryHTML).join("")}</div>`
       : `<div class="card empty">এই মাসে এখনো কোনো হিসাব নেই।<br>প্রথম আয় বা খরচ যোগ করে হিসাব শুরু করুন।</div>`}`;
+  document.getElementById("setBudget").onclick = openBudgetModal;
   document.getElementById("addIncome").onclick = () => openSheet(null, "income");
   document.getElementById("addExpense").onclick = () => openSheet(null, "expense");
   bindEntries(view);
 }
 
 function renderList(){
-  let list = monthEntries();
+  let list = search ? entries.slice().sort((a,b) => b.date.localeCompare(a.date) || b.id - a.id) : monthEntries();
   if (typeFilter !== "all") list = list.filter(e => e.kind === typeFilter);
   if (catFilter) list = list.filter(e => e.category === catFilter);
   if (search) list = list.filter(e =>
     (e.note + " " + catOf(e.category).label).toLowerCase().includes(search.toLowerCase()));
-  const cats = CATEGORIES.filter(c => typeFilter === "all" || c.kinds.includes(typeFilter));
+  const cats = allCategories().filter(c => typeFilter === "all" || c.kinds.includes(typeFilter));
   view.innerHTML = `
-    <input class="search" id="searchBox" type="text" placeholder="খুঁজুন… (নোট বা ক্যাটাগরি)" value="${esc(search)}">
+    <input class="search" id="searchBox" type="text" placeholder="সব মাস থেকে খুঁজুন… (নোট বা ক্যাটাগরি)" value="${esc(search)}">
     <div class="chips">
       ${[["all","সব"],["income","আয়"],["expense","খরচ"]].map(([k,l]) =>
         `<button class="chip ${typeFilter===k?"active":""}" data-type="${k}">${l}</button>`).join("")}
@@ -256,6 +303,7 @@ function renderList(){
       <button class="chip ${!catFilter?"active":""}" data-cat="">সব ক্যাটাগরি</button>
       ${cats.map(c => `<button class="chip ${catFilter===c.key?"active":""}" data-cat="${c.key}">${c.label}</button>`).join("")}
     </div>
+    ${search ? `<div class="mini-sub" style="margin-bottom:8px">সব মাস মিলিয়ে ${toBn(list.length)}টি হিসাব পাওয়া গেছে</div>` : ""}
     ${list.length ? `<div class="card">${list.map(entryHTML).join("")}</div>`
       : `<div class="card empty">কোনো হিসাব পাওয়া যায়নি।</div>`}`;
   const box = document.getElementById("searchBox");
@@ -279,10 +327,23 @@ function renderStats(){
   view.innerHTML = `
     <h2>ক্যাটাগরি অনুযায়ী খরচ</h2>
     ${rows.length ? `<div class="card">${rows.map(([k,v]) => { const c = catOf(k); return `
-      <div class="bar-row"><div class="bar-top"><span>${c.icon} ${c.label}</span><b>${fmt(v)}</b></div>
+      <div class="bar-row"><div class="bar-top"><span>${c.icon} ${c.label}</span><b>${fmt(v)} (${toBn(t.expense ? Math.round(v/t.expense*100) : 0)}%)</b></div>
       <div class="bar-track"><div class="bar-fill" style="width:${Math.round(v/max*100)}%;background:${c.fg}"></div></div></div>`;}).join("")}
       <div class="bar-row"><div class="bar-top"><span>মোট খরচ</span><b>${fmt(t.expense)}</b></div></div></div>`
       : `<div class="card empty">এই মাসে এখনো কোনো খরচ হয়নি।</div>`}
+    ${rows.length ? `<div class="mini-card"><b>📊 মাসের রিপোর্ট</b><div class="mini-sub">সবচেয়ে বেশি খরচ: ${catOf(rows[0][0]).label} — ${fmt(rows[0][1])}। মোট আয় ${fmt(t.income)}, মোট খরচ ${fmt(t.expense)}, ব্যালেন্স ${t.balance < 0 ? "−" : ""}${fmt(t.balance)}।</div></div>` : ""}
+    <h2>নিজের ক্যাটাগরি</h2>
+    <div class="card" style="padding:14px">
+      ${customCats.length ? customCats.map(c => `<div class="mini-top" style="padding:7px 0"><span>${c.icon} ${esc(c.label)} <small class="mini-sub">(${c.kinds.includes("income") && c.kinds.length===1 ? "আয়" : "খরচ"})</small></span><button class="small-btn" data-delcat="${c.key}">মুছুন</button></div>`).join("") : `<div class="mini-sub">এখনো নিজের ক্যাটাগরি বানানো হয়নি।</div>`}
+      <button class="wide-btn" id="addCatBtn">＋ নতুন ক্যাটাগরি বানান</button>
+    </div>
+    <h2>ব্যাকআপ</h2>
+    <div class="card" style="padding:14px">
+      <div class="mini-sub">সব হিসাব, ধার-দেনা, বাজেট ও ক্যাটাগরি এক ফাইলে ডাউনলোড করে রাখুন। ফোন বদলালে বা হিসাব মুছে গেলে এই ফাইল থেকে ফিরিয়ে আনা যাবে।</div>
+      <button class="wide-btn" id="exportBtn">⬇ ব্যাকআপ ডাউনলোড করুন</button>
+      <button class="wide-btn" id="importBtn">⬆ ব্যাকআপ ফিরিয়ে আনুন</button>
+      <input type="file" id="importFile" accept=".json,application/json" style="display:none">
+    </div>
     <h2>মাস অনুযায়ী হিসাব</h2>
     ${months.length ? `<div class="card">${months.map(m => {
         const mt = totals(entries.filter(e => e.date.slice(0,7) === m));
@@ -291,8 +352,47 @@ function renderStats(){
           <b style="color:${mt.balance < 0 ? "var(--expense)" : "var(--accent)"}">${mt.balance < 0 ? "−" : ""}${fmt(mt.balance)}</b></div>`;
       }).join("")}</div>`
       : `<div class="card empty">এখনো কোনো হিসাব নেই।</div>`}`;
+  document.getElementById("addCatBtn").onclick = () => openCatModal();
+  document.getElementById("exportBtn").onclick = exportBackup;
+  const importFile = document.getElementById("importFile");
+  document.getElementById("importBtn").onclick = () => importFile.click();
+  importFile.onchange = () => { if (importFile.files[0]) importBackup(importFile.files[0]); };
+  view.querySelectorAll("[data-delcat]").forEach(b => b.onclick = () => {
+    customCats = customCats.filter(c => c.key !== b.dataset.delcat); saveCats(); render(); toast("ক্যাটাগরি মুছে গেছে");
+  });
   view.querySelectorAll("[data-month]").forEach(el =>
     el.onclick = () => { month = el.dataset.month; tab = "home"; render(); });
+}
+
+function renderDebt(){
+  const open = debts.filter(d => !d.settled), done = debts.filter(d => d.settled);
+  const pabo = open.filter(d => d.type === "pabo").reduce((a,d) => a + d.amount, 0);
+  const dibo = open.filter(d => d.type === "dibo").reduce((a,d) => a + d.amount, 0);
+  const row = d => `<div class="entry ${d.settled ? "settled" : ""}" style="cursor:default">
+    <div class="eicon" style="background:${d.type === "pabo" ? "var(--income-soft)" : "var(--expense-soft)"}">${d.type === "pabo" ? "↙" : "↗"}</div>
+    <div class="emain"><div class="etitle">${esc(d.name)}</div>
+    <div class="esub">${d.type === "pabo" ? "আমি পাবো" : "আমি দেবো"} · ${dateLabel(d.date)}${d.note ? " · 📝 " + esc(d.note) : ""}${d.settled ? " · শোধ হয়েছে" : ""}</div></div>
+    <div><div class="eamount ${d.type === "pabo" ? "income" : "expense"}">${fmt(d.amount)}</div>
+    <div class="debt-actions" style="margin-top:6px">
+      ${d.settled ? "" : `<button class="btn-settle" data-settle="${d.id}">শোধ</button>`}
+      <button class="btn-del2" data-deldebt="${d.id}">মুছুন</button></div></div></div>`;
+  view.innerHTML = `
+    <section class="mini-card"><div class="today-row" style="margin-top:0">
+      <div class="today-cell"><small>মোট পাবো</small><b style="color:var(--accent)">${fmt(pabo)}</b></div>
+      <div class="today-cell"><small>মোট দেবো</small><b style="color:var(--expense)">${fmt(dibo)}</b></div>
+    </div>
+    <button class="wide-btn" id="addDebtBtn">＋ ধার-দেনা যোগ করুন</button></section>
+    <h2>বাকি আছে</h2>
+    ${open.length ? `<div class="card">${open.map(row).join("")}</div>` : `<div class="card empty">কোনো ধার-দেনা বাকি নেই।</div>`}
+    ${done.length ? `<h2>শোধ হয়ে গেছে</h2><div class="card">${done.map(row).join("")}</div>` : ""}`;
+  document.getElementById("addDebtBtn").onclick = openDebtModal;
+  view.querySelectorAll("[data-settle]").forEach(b => b.onclick = () => {
+    const d = debts.find(x => x.id == b.dataset.settle); if (d) d.settled = true;
+    saveDebts(); render(); toast("শোধ হয়ে গেছে");
+  });
+  view.querySelectorAll("[data-deldebt]").forEach(b => b.onclick = () => {
+    debts = debts.filter(x => x.id != b.dataset.deldebt); saveDebts(); render(); toast("মুছে গেছে");
+  });
 }
 
 function render(){
@@ -301,6 +401,7 @@ function render(){
     b.classList.toggle("active", b.dataset.tab === tab));
   if (tab === "home") renderHome();
   else if (tab === "list") renderList();
+  else if (tab === "debt") renderDebt();
   else renderStats();
 }
 document.querySelectorAll("nav button").forEach(b =>
@@ -322,13 +423,15 @@ function paintSheet(){
   $("kindIncome").className  = sheetKind === "income"  ? "active-income"  : "";
   $("sheetTitle").textContent = editing ? "হিসাব বদলান"
     : (sheetKind === "income" ? "আয় যোগ করুন" : "খরচ যোগ করুন");
-  const cats = CATEGORIES.filter(c => c.kinds.includes(sheetKind));
+  const cats = allCategories().filter(c => c.kinds.includes(sheetKind));
   if (!cats.some(c => c.key === sheetCat)) sheetCat = cats[0].key;
   $("catGrid").innerHTML = cats.map(c =>
     `<button type="button" class="catbtn ${sheetCat===c.key?"active":""}" data-cat="${c.key}">
        <span class="cic">${c.icon}</span><span>${c.label}</span></button>`).join("");
-  $("catGrid").querySelectorAll("button").forEach(b =>
+  $("catGrid").innerHTML += `<button type="button" class="catbtn" id="newCatBtn"><span class="cic">＋</span><span>নতুন</span></button>`;
+  $("catGrid").querySelectorAll("[data-cat]").forEach(b =>
     b.onclick = () => { sheetCat = b.dataset.cat; paintSheet(); });
+  $("newCatBtn").onclick = () => openCatModal(sheetKind);
 }
 function openSheet(entry, kind){
   editing = entry || null;
@@ -368,6 +471,104 @@ $("btnDelete").onclick = () => {
   entries = entries.filter(e => e.id !== editing.id);
   persist(); closeSheet(); render(); toast("হিসাব মুছে গেছে");
 };
+
+/* ---------- budget / debt / category modals + backup ---------- */
+const overlay2 = document.getElementById("overlay2");
+const modalSheet = document.getElementById("modalSheet");
+function openModal(html){ modalSheet.innerHTML = html; overlay2.classList.add("open"); }
+function closeModal(){ overlay2.classList.remove("open"); }
+overlay2.addEventListener("click", e => { if (e.target === overlay2) closeModal(); });
+const parseAmt = v => Math.round(parseFloat(toEn(v).replace(/[^0-9.]/g,"")) || 0);
+
+function openBudgetModal(){
+  openModal(`<h3>🎯 ${monthLabel(month)} মাসের বাজেট</h3>
+    <label>সর্বোচ্চ খরচের সীমা (টাকা)</label>
+    <input class="amount-input" id="mBudget" type="text" inputmode="numeric" value="${budgets[month] ? toBn(budgets[month]) : ""}" placeholder="যেমন: ১০০০০">
+    <div class="sheet-actions"><button class="btn-del" id="mBudgetDel" type="button">বাজেট মুছুন</button>
+    <button class="btn-save" id="mBudgetSave" type="button">সেভ করুন</button></div>
+    <button class="btn-cancel" id="mCancel" type="button">বাতিল</button>`);
+  $("mCancel").onclick = closeModal;
+  $("mBudgetSave").onclick = () => {
+    const v = parseAmt($("mBudget").value);
+    if (!v) { toast("পরিমাণ লিখুন"); return; }
+    budgets[month] = v; saveBudgets(); closeModal(); render(); toast("বাজেট সেভ হয়েছে");
+  };
+  $("mBudgetDel").onclick = () => { delete budgets[month]; saveBudgets(); closeModal(); render(); toast("বাজেট মুছে গেছে"); };
+  setTimeout(() => $("mBudget").focus(), 60);
+}
+
+function openDebtModal(){
+  openModal(`<h3>⇄ ধার-দেনা যোগ করুন</h3>
+    <label>কার নাম</label><input id="mDebtName" type="text" placeholder="যেমন: রহিম">
+    <label>পরিমাণ (টাকা)</label><input class="amount-input" id="mDebtAmt" type="text" inputmode="numeric" placeholder="০">
+    <label>ধরন</label>
+    <select id="mDebtType"><option value="pabo">আমি পাবো (সে আমার কাছে ধার নিয়েছে)</option>
+    <option value="dibo">আমি দেবো (আমি তার কাছে ধার নিয়েছি)</option></select>
+    <label>তারিখ</label><input id="mDebtDate" type="date" value="${todayISO()}">
+    <label>নোট (ইচ্ছা হলে)</label><input id="mDebtNote" type="text" placeholder="যেমন: বাজারের জন্য">
+    <div class="sheet-actions"><button class="btn-save" id="mDebtSave" type="button">সেভ করুন</button></div>
+    <button class="btn-cancel" id="mCancel" type="button">বাতিল</button>`);
+  $("mCancel").onclick = closeModal;
+  $("mDebtSave").onclick = () => {
+    const name = $("mDebtName").value.trim(), amount = parseAmt($("mDebtAmt").value);
+    if (!name) { toast("নাম লিখুন"); return; }
+    if (!amount) { toast("পরিমাণ লিখুন"); return; }
+    debts.push({id: Date.now(), name, amount, type: $("mDebtType").value,
+                date: $("mDebtDate").value || todayISO(), note: $("mDebtNote").value.trim(), settled: false});
+    saveDebts(); closeModal(); render(); toast("ধার-দেনা যোগ হয়েছে");
+  };
+}
+
+function openCatModal(kind){
+  openModal(`<h3>＋ নিজের ক্যাটাগরি</h3>
+    <label>ক্যাটাগরির নাম</label><input id="mCatName" type="text" placeholder="যেমন: গাড়ির তেল">
+    <label>ছবি / আইকন (একটা ইমোজি)</label><input id="mCatIcon" type="text" placeholder="⭐" maxlength="4">
+    <label>ধরন</label>
+    <select id="mCatKind"><option value="expense" ${kind==="expense"?"selected":""}>খরচের ক্যাটাগরি</option>
+    <option value="income" ${kind==="income"?"selected":""}>আয়ের ক্যাটাগরি</option></select>
+    <div class="sheet-actions"><button class="btn-save" id="mCatSave" type="button">বানান</button></div>
+    <button class="btn-cancel" id="mCancel" type="button">বাতিল</button>`);
+  $("mCancel").onclick = closeModal;
+  $("mCatSave").onclick = () => {
+    const label = $("mCatName").value.trim();
+    if (!label) { toast("নাম লিখুন"); return; }
+    const cat = {key: "custom" + Date.now(), label, icon: $("mCatIcon").value.trim() || "⭐",
+                 fg: "#166534", bg: "#e2f4e4", kinds: [$("mCatKind").value]};
+    customCats.push(cat); saveCats(); closeModal();
+    if (overlay.classList.contains("open")) { sheetKind = cat.kinds[0]; sheetCat = cat.key; paintSheet(); }
+    else render();
+    toast("ক্যাটাগরি বানানো হয়েছে");
+  };
+}
+
+function exportBackup(){
+  const data = {app: "hisab-khata", version: 2, exportedAt: new Date().toISOString(),
+                entries, debts, budgets, customCats};
+  const blob = new Blob([JSON.stringify(data, null, 2)], {type: "application/json"});
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "hisab-khata-backup-" + todayISO() + ".json";
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  toast("ব্যাকআপ ডাউনলোড হয়েছে");
+}
+function importBackup(file){
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const data = JSON.parse(reader.result);
+      if (!data || !Array.isArray(data.entries)) throw new Error("bad file");
+      if (!confirm("ব্যাকআপ ফিরিয়ে আনলে এখনকার হিসাব বদলে ব্যাকআপের হিসাব বসবে। ঠিক আছে?")) return;
+      entries = data.entries;
+      debts = Array.isArray(data.debts) ? data.debts : [];
+      budgets = (data.budgets && typeof data.budgets === "object") ? data.budgets : {};
+      customCats = Array.isArray(data.customCats) ? data.customCats : [];
+      persist(); saveDebts(); saveBudgets(); saveCats(); render();
+      toast("ব্যাকআপ ফিরিয়ে আনা হয়েছে");
+    } catch(e){ toast("এই ফাইলটা ঠিক ব্যাকআপ ফাইল না"); }
+  };
+  reader.readAsText(file);
+}
 
 render();
 if ("serviceWorker" in navigator) {
